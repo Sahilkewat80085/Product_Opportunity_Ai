@@ -32,39 +32,44 @@ def get_page_content(target_url, is_review_request=False):
 
     def fetch(url):
         if SCRAPER_API_KEY and SCRAPER_API_KEY != "your_scraper_api_key_here":
-            # Maxing out permissions: Premium + Render + Country Targeting
             payload = {
                 'api_key': SCRAPER_API_KEY, 
                 'url': url, 
-                'render': 'true',
                 'premium': 'true',
-                'country_code': 'in' # Target India for best results on amazon.in
+                'country_code': 'in'
             }
+            # Note: Removed 'render': 'true' as it can trigger bot detection on Amazon
             try:
-                print(f"Requesting (MAX POWER): {url}")
-                response = requests.get('https://api.scraperapi.com/', params=payload, timeout=120)
-                return response
+                print(f"Requesting (Premium Only): {url}")
+                response = requests.get('https://api.scraperapi.com/', params=payload, timeout=60)
+                return response.text, response.status_code
             except Exception as e:
                 print(f"ScraperAPI Exception: {e}")
-                return None
+                return None, 500
         else:
             headers = {'User-Agent': 'Mozilla/5.0'}
-            return requests.get(url, headers=headers, timeout=15)
+            res = requests.get(url, headers=headers, timeout=15)
+            return res.text, res.status_code
 
-    # First attempt
-    res = fetch(target_url)
-    if res and res.status_code == 200:
-        return res.text, None
+    # If review request, try a very specific Amazon India review URL
+    if is_review_request and asin_match:
+        asin = asin_match.group(1)
+        target_url = f"https://www.amazon.in/product-reviews/{asin}/ref=cm_cr_arp_d_viewopt_sr?sortBy=recent&reviewerType=all_reviews"
+
+    data, status = fetch(target_url)
     
-    # Fallback to original URL if first attempt (transformed URL) failed with 404 or other error
+    if status == 200:
+        return data, None
+    
+    # Fallback to original URL if the custom review URL failed
     if is_review_request and target_url != original_url:
-        print(f"Primary review URL failed ({res.status_code if res else 'Error'}). Falling back to original product URL...")
-        res = fetch(original_url)
-        if res and res.status_code == 200:
-            return res.text, None
+        data, status = fetch(original_url)
+        if status == 200:
+            return data, None
 
-    error_msg = f"Status {res.status_code if res else 'Unknown Error'}"
-    return None, error_msg
+    return None, f"Status {status}"
+
+
 
 def parse_best_sellers(html):
     """
@@ -164,37 +169,62 @@ def parse_best_sellers(html):
 def parse_product_reviews(html):
     """
     Extracts review text from Amazon product page HTML.
-    Uses multiple selectors to handle different Amazon regions and page types.
+    Optimized for Amazon.in and standard review pages.
     """
     soup = BeautifulSoup(html, 'html.parser')
     reviews = []
     
-    # Try multiple selectors in order of reliability
-    selectors = [
-        {"data-hook": "review-body"}, # Standard
-        {"class": re.compile(r'review-text', re.I)}, # Legacy
-        {"id": re.compile(r'customer_review', re.I)}, # Individual review container
-        {"class": "a-expander-content reviewText"} # Mobile/Alternative
-    ]
-    
-    elements = []
-    for selector in selectors:
-        if "class" in selector:
-            elements = soup.find_all(class_=selector["class"])
-        elif "id" in selector:
-            elements = soup.find_all(id=selector["id"])
-        else:
-            elements = soup.find_all(attrs=selector)
-            
-        if elements:
-            break
-
-    for el in elements:
-        text = el.get_text(separator=' ', strip=True)
-        # Remove common "noise" text
-        text = text.replace('Read more', '').replace('Showing 1-10 of 0 reviews', '').strip()
+    # 1. Look for review body data-hooks (most accurate)
+    bodies = soup.find_all(attrs={"data-hook": "review-body"})
+    for b in bodies:
+        text = b.get_text(separator=' ', strip=True)
         if len(text) > 20:
             reviews.append(text)
             
-    # Deduplicate while preserving order
-    return list(dict.fromkeys(reviews))[:20]
+    # 2. Look for review text content classes (fallback)
+    if not reviews:
+        texts = soup.select('.review-text-content, .review-text, .a-size-base.review-text')
+        for t in texts:
+            text = t.get_text(separator=' ', strip=True)
+            if len(text) > 20:
+                reviews.append(text)
+                
+    # 3. Look for individual review blocks (last resort)
+    if not reviews:
+        blocks = soup.find_all('div', id=re.compile(r'customer_review', re.I))
+        for block in blocks:
+            text = block.get_text(separator=' ', strip=True)
+            if len(text) > 20:
+                reviews.append(text)
+
+    # 4. Extreme Regex Fallback (if BS4 fails)
+    if not reviews:
+        # Look for text inside data-hook="review-body" using regex
+        regex_matches = re.findall(r'data-hook="review-body"[^>]*>(.*?)<\/span>', html, re.S)
+        for match in regex_matches:
+            # Strip HTML tags from the match
+            text = re.sub('<[^<]+?>', '', match).strip()
+            if len(text) > 30:
+                reviews.append(text)
+                
+    # 5. Global text search (look for anything that smells like a review)
+    if not reviews:
+        # Find all spans/divs with review in class
+        for el in soup.find_all(['span', 'div', 'p'], class_=re.compile(r'review', re.I)):
+            text = el.get_text(strip=True)
+            if len(text) > 50 and "verified purchase" not in text.lower():
+                reviews.append(text)
+
+    # Final cleanup
+    final_list = []
+    for r in reviews:
+        r = r.replace('Read more', '').strip()
+        if r and len(r) > 20 and r not in final_list:
+            final_list.append(r)
+            
+    print(f"Final Parser Count: {len(final_list)}")
+    return final_list[:20]
+
+
+
+

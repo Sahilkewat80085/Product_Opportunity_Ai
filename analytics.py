@@ -67,3 +67,33 @@ Be concise, structured, and use bullet points.
 
     except Exception as e:
         return f"❌ Error: {str(e)}"
+
+def analyze_market_data(products):
+    """
+    Sends the scraped market data to AWS Bedrock for strategic analysis.
+    """
+    # Create a summary of the top 15 products to keep tokens manageable
+    summary = []
+    for i, p in enumerate(products[:15]):
+        summary.append(f"{i+1}. {p['title'][:50]}... | Price: ₹{p['price']} | Rating: {p['rating']} | Rev: ₹{p['Estimated Monthly Revenue (₹)']:,.0f}")
+    
+    products_text = "\n".join(summary)
+    
+    prompt = f"""
+    You are an expert Amazon Market Analyst. I am providing you with data for the top 15 products in a specific category.
+    
+    DATA:
+    {products_text}
+    
+    TASK:
+    Provide a professional, high-level market analysis. 
+    1. **Market Leaders**: Identify who is dominating and why (based on price/rating).
+    2. **Price Sensitivity**: Is the market leaning towards premium or budget?
+    3. **Opportunities**: Are there gaps? (e.g., highly rated products with low prices, or poorly rated leaders that can be disrupted).
+    4. **Strategic Recommendation**: If I were to launch a product here, what should be my strategy?
+    
+    Format the output in clean Markdown with professional headings. Use bullet points.
+    """
+    
+    return analyze_reviews_with_gemini([prompt])
+
