@@ -181,7 +181,7 @@ def get_saturation_score(products):
 # ─────────────────────────────────────────────
 def get_ai_recommendation(products, overview, gaps, saturation):
     """
-    Generates the full strategic market report using AWS Bedrock.
+    Generates the full strategic market report using Google Gemini.
     """
     # Build a rich data summary for the LLM
     top_products_text = "\n".join([
@@ -193,59 +193,114 @@ def get_ai_recommendation(products, overview, gaps, saturation):
     undervalued_text = "\n".join([f"  - {p['title'][:50]} (₹{p['price']:,.0f}, ⭐{p['rating']})" for p in gaps['undervalued']]) or "  None found"
 
     prompt = f"""
-You are a world-class Amazon Market Intelligence Analyst and product launch strategist.
-I have scraped real-time data from an Amazon Best Sellers page. Here is the full analysis:
+    ═══════════════════════════════════════════
+    MARKET DATA SUMMARY
+    ═══════════════════════════════════════════
+    - Category Overview: {overview['product_count']} Products
+    - Total Market Revenue: ₹{overview['total_revenue']:,.0f}
+    - Average Price: ₹{overview['avg_price']:,.0f}
+    - Average Rating: {overview['avg_rating']:.2f}
+    - Market Saturation Score: {saturation['score']:.1f}/100
 
-═══════════════════════════════════════════
-MARKET OVERVIEW
-═══════════════════════════════════════════
-- Total Products Analyzed: {overview['product_count']}
-- Total Market Revenue (Monthly Est.): ₹{overview['total_revenue']:,.0f}
-- Average Product Price: ₹{overview['avg_price']:,.0f}
-- Average Rating: {overview['avg_rating']:.2f} / 5.0
-- Average Review Count: {overview['avg_reviews']:,.0f}
-- Market Saturation Score: {saturation['score']:.1f}/100 ({saturation['label']})
+    TOP PERFORMANCE DATA:
+    {top_products_text}
 
-═══════════════════════════════════════════
-TOP 15 PRODUCTS BY ESTIMATED REVENUE
-═══════════════════════════════════════════
-{top_products_text}
+    INEFFICIENCY DATA:
+    - Overvalued (Struggling Premium): {overvalued_text}
+    - Undervalued (Volume Kings): {undervalued_text}
+    - Median Price: ₹{gaps['avg_price']:,.0f}
+    - Median Rating: {gaps['avg_rating']:.2f}
 
-═══════════════════════════════════════════
-PRICE-QUALITY GAP ANALYSIS
-═══════════════════════════════════════════
-OVERVALUED (High Price, Low Rating — Vulnerable to disruption):
-{overvalued_text}
+    ═══════════════════════════════════════════
+    YOUR TASK: STRUCTURED DECISION REPORT
+    ═══════════════════════════════════════════
+    Convert the provided market analysis into a highly structured business report.
+    A founder must be able to read it in 30-60 seconds and decide what to do.
 
-UNDERVALUED (Low Price, High Rating — Strong competitors):
-{undervalued_text}
+    CRITICAL INSTRUCTION: You MUST include a blank line before and after EVERY table, otherwise the markdown parser will break.
 
-Median Price: ₹{gaps['avg_price']:,.0f}
-Median Rating: {gaps['avg_rating']:.2f}
+    Use EXACTLY this format, with tables, emojis, and clear insights:
 
-═══════════════════════════════════════════
-YOUR TASK
-═══════════════════════════════════════════
-Generate a professional, actionable market intelligence report with the following sections.
-Be specific, use the real data provided. Format in clean Markdown.
+    📊 MARKET INTELLIGENCE REPORT
+    🧾 Category: [Infer from data]
+    📅 Snapshot: Current Best Sellers
 
-## 🏆 1. Who Is Winning This Market?
-(Identify dominant players and WHY based on price, rating, and revenue share)
+    1. 📌 Market Summary
 
-## 💰 2. Price Sensitivity Analysis
-(Is this a budget-driven or premium market? Where is the sweet spot?)
+    | Metric | Value |
+    | :--- | :--- |
+    | Estimated Market Revenue | ₹{overview['total_revenue']:,.0f} |
+    | Avg Price | ₹{overview['avg_price']:,.0f} |
+    | Median Price | ₹{gaps['avg_price']:,.0f} |
+    | Avg Rating | {overview['avg_rating']:.2f} |
+    | Saturation Level | {saturation['label']} |
 
-## 🎯 3. Market Opportunity Gaps
-(What specific gaps exist? Which overvalued players can be disrupted?)
+    👉 Insight: [One sentence insight on market competitiveness and demand]
 
-## 🗺️ 4. Ideal Product Positioning
-(Exact price range, minimum rating to compete, and differentiation strategy)
+    2. 🏆 Market Leaders
 
-## 🚀 5. Launch Strategy Recommendation
-(3-5 concrete, actionable steps to enter and WIN this market)
+    | Brand / Product | Revenue | Strategy |
+    | :--- | :--- | :--- |
+    | [Name 1] | [Revenue] | [Strategy] |
+    | [Name 2] | [Revenue] | [Strategy] |
+    | [Name 3] | [Revenue] | [Strategy] |
 
-End with one bold, single-sentence "Market Verdict" summarizing the opportunity.
-"""
+    👉 Insight: [One sentence on what dominates the market]
+
+    3. 💰 Pricing Intelligence
+
+    | Segment | Range | Behavior |
+    | :--- | :--- | :--- |
+    | Budget | [Range] | [Behavior] |
+    | Premium | [Range] | [Behavior] |
+
+    👉 Insight: [One sentence mapping volume vs revenue to price]
+
+    4. ⚠️ Market Inefficiencies (THIS IS GOLD)
+    Overvalued Products (High price, poor performance)
+    - [List 1-2 products]
+
+    👉 Opportunity: [How to disrupt]
+
+    Undervalued Products (Low price, high volume/rating)
+    - [List 1-2 products]
+
+    👉 Opportunity: [How to dominate]
+
+    5. 🧠 Opportunity Zones
+    🟢 High-Potential Opportunities
+    - [Idea 1 based on gaps]
+    - [Idea 2 based on gaps]
+
+    👉 Insight: [One sentence on what the market lacks]
+
+    6. 🎯 Ideal Product Strategy
+
+    | Parameter | Recommendation |
+    | :--- | :--- |
+    | Price | [Range] |
+    | Target Rating | [Score] |
+    | Strategy | [Core focus] |
+
+    👉 Insight: [One sentence on the winning formula]
+
+    7. 🚀 Launch Strategy
+    Step-by-step:
+    1. [Step 1]
+    2. [Step 2]
+    3. [Step 3]
+    4. [Step 4]
+
+    8. 🧾 FINAL VERDICT (MOST IMPORTANT)
+    [1-2 bold sentences summarizing the market efficiency/inefficiency]
+
+    👉 Best Entry Strategy:
+    - [Bullet 1]
+    - [Bullet 2]
+    - [Bullet 3]
+
+    🔥 Why This Works: [One powerful closing sentence]
+    """
 
     return call_gemini(prompt)
 

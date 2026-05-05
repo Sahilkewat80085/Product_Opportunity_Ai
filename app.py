@@ -186,7 +186,7 @@ if 'products' in st.session_state:
             plot_bgcolor='rgba(0,0,0,0)',
             paper_bgcolor='rgba(0,0,0,0)',
             yaxis={'categoryorder': 'total ascending'},
-            font=dict(color="#1a1a2e"),
+            font=dict(color="white"),
             showlegend=False,
             coloraxis_showscale=False,
             height=450
@@ -209,9 +209,9 @@ if 'products' in st.session_state:
             title=f"Revenue Concentration ({concentration['top3_share']:.1f}% Top 3)",
             plot_bgcolor='rgba(0,0,0,0)',
             paper_bgcolor='rgba(0,0,0,0)',
-            font=dict(color="#1a1a2e"),
+            font=dict(color="white"),
             height=350,
-            legend=dict(font=dict(size=10, color="#1a1a2e"))
+            legend=dict(font=dict(color="white"))
         )
         st.plotly_chart(fig_pie, use_container_width=True)
 
@@ -230,6 +230,7 @@ if 'products' in st.session_state:
 
     with col_a:
         # Price vs Revenue scatter
+        st.subheader("Demand vs. Price Map")
         df_all = pd.DataFrame(products)
         df_all['short_title'] = df_all['title'].str[:30] + '...'
         df_all['rev_size'] = df_all['Estimated Monthly Revenue (₹)'].clip(lower=1000)
@@ -240,8 +241,7 @@ if 'products' in st.session_state:
             hover_name='short_title',
             color_continuous_scale='Blues',
             template='plotly_white',
-            labels={'price': 'Price (₹)', 'Estimated Monthly Revenue (₹)': 'Revenue (₹)', 'rev_size': 'Volume'},
-            title='Demand vs. Price Map'
+            labels={'price': 'Price (₹)', 'Estimated Monthly Revenue (₹)': 'Revenue (₹)', 'rev_size': 'Volume'}
         )
         # Add quadrant lines
         fig_scatter.add_hline(y=df_all['Estimated Monthly Revenue (₹)'].median(), line_dash='dash', line_color='gray', opacity=0.5)
@@ -249,7 +249,7 @@ if 'products' in st.session_state:
         fig_scatter.update_layout(
             plot_bgcolor='rgba(0,0,0,0)',
             paper_bgcolor='rgba(0,0,0,0)',
-            font=dict(color="#1a1a2e"),
+            font=dict(color="white"),
             coloraxis_showscale=False,
             height=380
         )
@@ -257,27 +257,41 @@ if 'products' in st.session_state:
 
 
     with col_b:
-        # Demand vs Price Quadrant table
-        st.subheader("Demand vs. Price Quadrant")
+        # Demand vs Price Quadrant table in a white box
         if not quadrant_df.empty:
-            quad_summary = quadrant_df.groupby('Quadrant').agg(
-                Products=('title', 'count'),
-                Avg_Revenue=('Estimated Monthly Revenue (₹)', 'mean'),
-                Avg_Price=('price', 'mean')
-            ).reset_index()
-            quad_summary['Avg_Revenue'] = quad_summary['Avg_Revenue'].apply(lambda x: f"₹{x:,.0f}")
-            quad_summary['Avg_Price'] = quad_summary['Avg_Price'].apply(lambda x: f"₹{x:,.0f}")
-            st.dataframe(quad_summary, use_container_width=True, hide_index=True)
+            # Group and also collect titles for tooltips
+            quad_summary = quadrant_df.groupby('Quadrant').agg({
+                'title': [('Products', 'count'), ('ProductList', lambda x: "\n".join([f"• {t[:50]}..." for t in x[:10]]))],
+                'Estimated Monthly Revenue (₹)': [('Avg_Revenue', 'mean')],
+                'price': [('Avg_Price', 'mean')]
+            })
+            quad_summary.columns = quad_summary.columns.get_level_values(1)
+            quad_summary = quad_summary.reset_index()
 
-            st.markdown("""
-            <div class="insight-box">
-            <b>Quadrant Definitions:</b><br>
-            • <b>Premium Winners</b>: High price, high demand.<br>
-            • <b>Volume Kings</b>: Low price, high sales volume.<br>
-            • <b>Overpriced Strugglers</b>: High price, low demand.<br>
-            • <b>Bargain Bin</b>: Low price, low demand.
-            </div>
-            """, unsafe_allow_html=True)
+            # Construct the entire HTML string in one go
+            full_html = '<div class="insight-box"><b>Demand vs. Price Quadrant</b>'
+            full_html += '<table style="width:100%; border-collapse: collapse; margin-top: 10px; color: #1a1a2e; border: 1px solid #ddd;">'
+            full_html += '<tr style="background-color: #f8f9fa;">'
+            full_html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Quadrant</th>'
+            full_html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Count</th>'
+            full_html += '<th style="padding: 8px; border: 1px solid #ddd; text-align: left;">Avg Rev</th></tr>'
+            
+            for _, row in quad_summary.iterrows():
+                full_html += '<tr>'
+                full_html += f'<td style="padding: 8px; font-weight: 500; border: 1px solid #ddd;">{row["Quadrant"]}</td>'
+                full_html += f'<td style="padding: 8px; cursor: help; color: #2563EB; font-weight: bold; border: 1px solid #ddd;" title="Top Products:\n{row["ProductList"]}">{row["Products"]}</td>'
+                full_html += f'<td style="padding: 8px; border: 1px solid #ddd;">₹{row["Avg_Revenue"]:,.0f}</td></tr>'
+            
+            full_html += '</table>'
+            full_html += '<div style="margin-top: 15px; font-size: 0.85rem; border-top: 1px solid #eee; padding-top: 10px; color: #1a1a2e;">'
+            full_html += '<b>Quadrant Definitions:</b><br>'
+            full_html += '• <b>Premium Winners</b>: High price, high demand.<br>'
+            full_html += '• <b>Volume Kings</b>: Low price, high sales volume.<br>'
+            full_html += '• <b>Overpriced Strugglers</b>: High price, low demand.<br>'
+            full_html += '• <b>Bargain Bin</b>: Low price, low demand.</div>'
+            full_html += '</div>'
+            
+            st.markdown(full_html, unsafe_allow_html=True)
 
     # Price vs Rating gap cards
     col_ov, col_uv = st.columns(2)
