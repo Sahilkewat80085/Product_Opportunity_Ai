@@ -24,14 +24,14 @@ page = st.sidebar.radio("Go to", ["Market Size Estimator", "Review Analytics"])
 
 if page == "Market Size Estimator":
     st.title("📈 Market Size Estimator")
-    st.write("Paste the URL of an Amazon Best Sellers page to get the estimated monthly revenue of the whole market and the top 10 products.")
+    st.write("Paste the URL of an Amazon Best Sellers page to get the estimated monthly revenue of the whole market and the top 50 products.")
     
     url = st.text_input("Amazon Best Sellers URL:", placeholder="https://www.amazon.com/Best-Sellers-Electronics/zgbs/electronics/")
     
     if st.button("Estimate Market Size"):
         if url:
             with st.spinner("Fetching data from Amazon... (this might take a minute if using Scraper API)"):
-                html = get_page_content(url)
+                html, err = get_page_content(url)
                 if html:
                     products = parse_best_sellers(html)
                     
@@ -60,7 +60,7 @@ if page == "Market Size Estimator":
                         st.subheader("Top Competitor Breakdown")
                         st.bar_chart(df.set_index('title')['Estimated Monthly Revenue ($)'].apply(lambda x: float(x.replace('$','').replace(',',''))))
                 else:
-                    st.error("Failed to fetch the URL. Please check the URL or your Scraper API key.")
+                    st.error(f"Failed to fetch the URL. Error: {err}")
         else:
             st.warning("Please enter a valid URL.")
 
@@ -73,7 +73,7 @@ elif page == "Review Analytics":
     if st.button("Analyze Reviews"):
         if url:
             with st.spinner("Fetching product reviews..."):
-                html = get_page_content(url)
+                html, err = get_page_content(url)
                 if html:
                     reviews = parse_product_reviews(html)
                     
@@ -90,9 +90,9 @@ elif page == "Review Analytics":
                             criteria = analyze_reviews_with_bedrock(reviews)
                             st.write(criteria)
                 else:
-                    st.error("Failed to fetch the URL.")
+                    st.error(f"Failed to fetch the URL. Error: {err}")
         else:
             st.warning("Please enter a valid URL.")
 
 st.sidebar.markdown("---")
-st.sidebar.info("Make sure to configure your `.env` file with `SCRAPER_API_KEY` and AWS credentials.")
+#st.sidebar.info("Make sure to configure your `.env` file with `SCRAPER_API_KEY` and AWS credentials.")
