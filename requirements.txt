@@ -1,0 +1,7 @@
+streamlit
+pandas
+requests
+beautifulsoup4
+boto3
+python-dotenv
+plotly
