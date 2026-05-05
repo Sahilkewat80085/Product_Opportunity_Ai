@@ -1,53 +1,75 @@
 import os
 import requests
+import re
 from bs4 import BeautifulSoup
 import urllib.parse
 from dotenv import load_dotenv
 
-def get_page_content(target_url):
+def get_page_content(target_url, is_review_request=False):
     """
     Fetches the page content. If SCRAPER_API_KEY is available, uses ScraperAPI.
     Otherwise, uses standard requests.
     Returns: (html_content, error_message)
     """
-    # Reload dotenv to get the latest keys without needing to restart Streamlit
     load_dotenv(override=True)
     SCRAPER_API_KEY = os.getenv("SCRAPER_API_KEY")
+    
+    original_url = target_url
+    
+    # If it's a review request, try to find the direct reviews page
+    if is_review_request:
+        try:
+            asin_match = re.search(r'/(?:dp|gp/product|gp/aw/d|product|d|ref=sr_1_1)/([A-Z0-9]{10})', target_url)
+            if asin_match:
+                asin = asin_match.group(1)
+                domain_match = re.search(r'amazon\.([a-z.]+)', target_url)
+                domain = domain_match.group(1) if domain_match else "com"
+                # Simpler reviews URL
+                target_url = f"https://www.amazon.{domain}/product-reviews/{asin}"
+                print(f"Constructed review URL: {target_url}")
+        except Exception as e:
+            print(f"URL transformation failed: {e}")
 
-    if SCRAPER_API_KEY and SCRAPER_API_KEY != "your_scraper_api_key_here":
-        payload = {
-            'api_key': SCRAPER_API_KEY,
-            'url': target_url,
-            'render': 'true' # sometimes needed for dynamic content, but slows down
-        }
-        try:
-            response = requests.get('https://api.scraperapi.com/', params=payload, timeout=60)
-            if response.status_code == 200:
-                return response.text, None
-            else:
-                return None, f"Scraper API Error: {response.status_code} - {response.text}"
-        except Exception as e:
-            print(f"Error using Scraper API: {e}")
-            return None, f"Request Exception: {str(e)}"
-    else:
-        headers = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/115.0.0.0 Safari/537.36'
-        }
-        try:
-            response = requests.get(target_url, headers=headers, timeout=15)
-            if response.status_code == 200:
-                return response.text, None
-            else:
-                return None, f"HTTP Error {response.status_code}"
-        except Exception as e:
-            print(f"Error using regular requests: {e}")
-            return None, f"Request Exception: {str(e)}"
+    def fetch(url):
+        if SCRAPER_API_KEY and SCRAPER_API_KEY != "your_scraper_api_key_here":
+            # Maxing out permissions: Premium + Render + Country Targeting
+            payload = {
+                'api_key': SCRAPER_API_KEY, 
+                'url': url, 
+                'render': 'true',
+                'premium': 'true',
+                'country_code': 'in' # Target India for best results on amazon.in
+            }
+            try:
+                print(f"Requesting (MAX POWER): {url}")
+                response = requests.get('https://api.scraperapi.com/', params=payload, timeout=120)
+                return response
+            except Exception as e:
+                print(f"ScraperAPI Exception: {e}")
+                return None
+        else:
+            headers = {'User-Agent': 'Mozilla/5.0'}
+            return requests.get(url, headers=headers, timeout=15)
+
+    # First attempt
+    res = fetch(target_url)
+    if res and res.status_code == 200:
+        return res.text, None
+    
+    # Fallback to original URL if first attempt (transformed URL) failed with 404 or other error
+    if is_review_request and target_url != original_url:
+        print(f"Primary review URL failed ({res.status_code if res else 'Error'}). Falling back to original product URL...")
+        res = fetch(original_url)
+        if res and res.status_code == 200:
+            return res.text, None
+
+    error_msg = f"Status {res.status_code if res else 'Unknown Error'}"
+    return None, error_msg
 
 def parse_best_sellers(html):
     """
     Parses Amazon Best Sellers page HTML to extract up to 50 products.
     """
-    import re
     soup = BeautifulSoup(html, 'html.parser')
     products = []
     seen_urls = set()
@@ -141,15 +163,38 @@ def parse_best_sellers(html):
 
 def parse_product_reviews(html):
     """
-    Parses an Amazon product page or reviews page to extract review text.
+    Extracts review text from Amazon product page HTML.
+    Uses multiple selectors to handle different Amazon regions and page types.
     """
     soup = BeautifulSoup(html, 'html.parser')
     reviews = []
-    review_blocks = soup.select('[data-hook="review"]')
     
-    for block in review_blocks:
-        body_el = block.select_one('[data-hook="review-body"]')
-        if body_el:
-            reviews.append(body_el.text.strip())
+    # Try multiple selectors in order of reliability
+    selectors = [
+        {"data-hook": "review-body"}, # Standard
+        {"class": re.compile(r'review-text', re.I)}, # Legacy
+        {"id": re.compile(r'customer_review', re.I)}, # Individual review container
+        {"class": "a-expander-content reviewText"} # Mobile/Alternative
+    ]
+    
+    elements = []
+    for selector in selectors:
+        if "class" in selector:
+            elements = soup.find_all(class_=selector["class"])
+        elif "id" in selector:
+            elements = soup.find_all(id=selector["id"])
+        else:
+            elements = soup.find_all(attrs=selector)
             
-    return reviews
+        if elements:
+            break
+
+    for el in elements:
+        text = el.get_text(separator=' ', strip=True)
+        # Remove common "noise" text
+        text = text.replace('Read more', '').replace('Showing 1-10 of 0 reviews', '').strip()
+        if len(text) > 20:
+            reviews.append(text)
+            
+    # Deduplicate while preserving order
+    return list(dict.fromkeys(reviews))[:20]
