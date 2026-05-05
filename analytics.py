@@ -1,99 +1,261 @@
 import os
 import json
 import boto3
+import pandas as pd
+import numpy as np
 from dotenv import load_dotenv
 
-def estimate_revenue(price, reviews_count, bsr=None):
+def safe_float(val, default=0.0):
+    """Safely convert a value to float."""
+    try:
+        return float(val)
+    except (ValueError, TypeError):
+        return default
+
+
+def normalize_products(products):
+    """Ensure all numeric fields are proper floats."""
+    for p in products:
+        p['price'] = safe_float(p.get('price', 0))
+        p['rating'] = safe_float(p.get('rating', 0))
+        p['reviews_count'] = safe_float(p.get('reviews_count', 0))
+    return products
+
+
+# ─────────────────────────────────────────────
+# REVENUE ESTIMATION
+# ─────────────────────────────────────────────
+def estimate_revenue(price, reviews_count):
     """
-    Proxy revenue estimation based on review count and price.
+    Proxy revenue estimation.
     Rule of thumb: monthly sales ≈ reviews_count * 0.5
     """
+    price = safe_float(price)
+    reviews_count = safe_float(reviews_count)
     estimated_monthly_sales = reviews_count * 0.5
-    estimated_revenue = estimated_monthly_sales * price
-    return estimated_revenue
+    return estimated_monthly_sales * price
 
-def analyze_reviews_with_gemini(reviews_list):
+
+# ─────────────────────────────────────────────
+# GEMINI LLM CALLER
+# ─────────────────────────────────────────────
+def call_gemini(prompt):
     """
-    Uses AWS Bedrock (Claude 3 Haiku) to identify key purchase criteria from reviews.
-    Requires AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_DEFAULT_REGION in .env
+    Calls Google Gemini 1.5 Flash using the GEMINI_API_KEY.
     """
     load_dotenv(override=True)
+    import google.generativeai as genai
+    
+    gemini_key = os.getenv("GEMINI_API_KEY", "")
+    if not gemini_key or gemini_key == "paste_your_key_here":
+        return "❌ **Missing Gemini API Key.** Please add `GEMINI_API_KEY=your_key` to your `.env` file."
+    
+    try:
+        genai.configure(api_key=gemini_key)
+        model = genai.GenerativeModel("gemini-2.5-flash")
+        response = model.generate_content(prompt)
+        return response.text
+            
+    except Exception as gemini_err:
+        return f"❌ **Gemini API Error:** {gemini_err}"
 
-    if not reviews_list:
-        return "No reviews provided for analysis."
 
-    sample_reviews = reviews_list[:100]
-    reviews_text = "\n---\n".join(sample_reviews)
+# ─────────────────────────────────────────────
+# INSIGHT 1: MARKET SIZE ESTIMATION
+# ─────────────────────────────────────────────
+def get_market_overview(products):
+    """Returns top-level KPIs."""
+    total_revenue = sum(p['Estimated Monthly Revenue (₹)'] for p in products)
+    avg_price = np.mean([p['price'] for p in products])
+    avg_rating = np.mean([p['rating'] for p in products if p['rating'] > 0])
+    avg_reviews = np.mean([p['reviews_count'] for p in products])
+    return {
+        "total_revenue": total_revenue,
+        "avg_price": avg_price,
+        "avg_rating": avg_rating,
+        "avg_reviews": avg_reviews,
+        "product_count": len(products)
+    }
 
-    prompt = f"""You are an expert Amazon product analyst and market researcher.
 
-Below are customer reviews for an Amazon product. Your task is to:
-1. **Identify the Top 5-7 Key Purchase Criteria** — the most important factors that drove customers to buy this product.
-2. **Identify the Top Complaints / Pain Points** — recurring issues or disappointments.
-3. **Sentiment Summary** — overall customer sentiment (Positive / Mixed / Negative).
-4. **Opportunity Gaps** — based on the complaints, what improvements or alternative products could capture this market?
+# ─────────────────────────────────────────────
+# INSIGHT 2: MARKET CONCENTRATION
+# ─────────────────────────────────────────────
+def get_market_concentration(products):
+    """Returns top 3 revenue share and top players."""
+    sorted_products = sorted(products, key=lambda x: x['Estimated Monthly Revenue (₹)'], reverse=True)
+    total_revenue = sum(p['Estimated Monthly Revenue (₹)'] for p in products)
+    top3_revenue = sum(p['Estimated Monthly Revenue (₹)'] for p in sorted_products[:3])
+    top3_share = (top3_revenue / total_revenue * 100) if total_revenue > 0 else 0
+    return {
+        "top3_share": top3_share,
+        "top_players": sorted_products[:5],
+        "total_revenue": total_revenue
+    }
 
-Be concise, structured, and use bullet points.
 
---- REVIEWS START ---
-{reviews_text}
---- REVIEWS END ---
+# ─────────────────────────────────────────────
+# INSIGHT 3: PRICE vs RATING GAP
+# ─────────────────────────────────────────────
+def get_price_rating_gaps(products):
+    """Identify overvalued and undervalued products."""
+    df = pd.DataFrame(products)
+    df = df[df['rating'] > 0]
+    
+    avg_price = df['price'].median() if not df.empty else 0
+    avg_rating = df['rating'].median() if not df.empty else 0
+    
+    if df.empty:
+        return {"overvalued": [], "undervalued": [], "avg_price": avg_price, "avg_rating": avg_rating}
+    
+    # Use ±10% bands around the median so more products qualify
+    price_threshold_high = avg_price * 0.90   # >90% of median = "high price"
+    price_threshold_low  = avg_price * 1.10   # <110% of median = "low price"
+    rating_threshold_low = avg_rating - 0.1   # >0.1 below median = "low rating"
+    rating_threshold_high = avg_rating + 0.0  # at or above median = "high rating"
+
+    overvalued = df[
+        (df['price'] >= price_threshold_high) & (df['rating'] <= rating_threshold_low)
+    ].sort_values('price', ascending=False).to_dict('records')
+    
+    undervalued = df[
+        (df['price'] <= price_threshold_low) & (df['rating'] >= rating_threshold_high)
+    ].sort_values('rating', ascending=False).to_dict('records')
+    
+    # Fallback: if still empty, pick the extremes manually
+    if not overvalued:
+        overvalued = df.sort_values(['price'], ascending=False).head(3).to_dict('records')
+    if not undervalued:
+        undervalued = df.sort_values(['rating'], ascending=False).head(3).to_dict('records')
+    
+    return {
+        "overvalued": overvalued[:5],
+        "undervalued": undervalued[:5],
+        "avg_price": avg_price,
+        "avg_rating": avg_rating
+    }
+
+
+# ─────────────────────────────────────────────
+# INSIGHT 4: DEMAND vs COMPETITION QUADRANT
+# ─────────────────────────────────────────────
+def get_quadrant_data(products):
+    """Classify products into 4 quadrants based on rating and reviews."""
+    df = pd.DataFrame(products)
+    df = df[df['rating'] > 0]
+    if df.empty:
+        return df
+
+    median_reviews = df['reviews_count'].median()
+    median_rating = df['rating'].median()
+
+    def assign_quadrant(row):
+        high_reviews = row['reviews_count'] >= median_reviews
+        high_rating = row['rating'] >= median_rating
+        if high_reviews and high_rating:
+            return "🟡 Competitive"
+        elif not high_reviews and high_rating:
+            return "🟢 Opportunity"
+        elif high_reviews and not high_rating:
+            return "🔴 Saturated"
+        else:
+            return "🔴 Avoid"
+
+    df['Quadrant'] = df.apply(assign_quadrant, axis=1)
+    return df
+
+
+# ─────────────────────────────────────────────
+# INSIGHT 5: MARKET SATURATION SCORE
+# ─────────────────────────────────────────────
+def get_saturation_score(products):
+    """Returns a market saturation score from 0-100."""
+    avg_reviews = np.mean([p['reviews_count'] for p in products])
+    # Normalize: < 200 = low saturation, > 2000 = high
+    score = min(100, (avg_reviews / 2000) * 100)
+    if score < 33:
+        label = "🟢 Low — Great Opportunity"
+    elif score < 66:
+        label = "🟡 Medium — Competitive but winnable"
+    else:
+        label = "🔴 High — Very Saturated"
+    return {"score": score, "label": label, "avg_reviews": avg_reviews}
+
+
+# ─────────────────────────────────────────────
+# INSIGHT 6 + BONUS: AI FINAL RECOMMENDATION
+# ─────────────────────────────────────────────
+def get_ai_recommendation(products, overview, gaps, saturation):
+    """
+    Generates the full strategic market report using AWS Bedrock.
+    """
+    # Build a rich data summary for the LLM
+    top_products_text = "\n".join([
+        f"  {i+1}. {p['title'][:60]} | Price: ₹{p['price']:,.0f} | Rating: {p['rating']} | Reviews: {p['reviews_count']} | Est. Revenue: ₹{p['Estimated Monthly Revenue (₹)']:,.0f}"
+        for i, p in enumerate(sorted(products, key=lambda x: x['Estimated Monthly Revenue (₹)'], reverse=True)[:15])
+    ])
+    
+    overvalued_text = "\n".join([f"  - {p['title'][:50]} (₹{p['price']:,.0f}, ⭐{p['rating']})" for p in gaps['overvalued']]) or "  None found"
+    undervalued_text = "\n".join([f"  - {p['title'][:50]} (₹{p['price']:,.0f}, ⭐{p['rating']})" for p in gaps['undervalued']]) or "  None found"
+
+    prompt = f"""
+You are a world-class Amazon Market Intelligence Analyst and product launch strategist.
+I have scraped real-time data from an Amazon Best Sellers page. Here is the full analysis:
+
+═══════════════════════════════════════════
+MARKET OVERVIEW
+═══════════════════════════════════════════
+- Total Products Analyzed: {overview['product_count']}
+- Total Market Revenue (Monthly Est.): ₹{overview['total_revenue']:,.0f}
+- Average Product Price: ₹{overview['avg_price']:,.0f}
+- Average Rating: {overview['avg_rating']:.2f} / 5.0
+- Average Review Count: {overview['avg_reviews']:,.0f}
+- Market Saturation Score: {saturation['score']:.1f}/100 ({saturation['label']})
+
+═══════════════════════════════════════════
+TOP 15 PRODUCTS BY ESTIMATED REVENUE
+═══════════════════════════════════════════
+{top_products_text}
+
+═══════════════════════════════════════════
+PRICE-QUALITY GAP ANALYSIS
+═══════════════════════════════════════════
+OVERVALUED (High Price, Low Rating — Vulnerable to disruption):
+{overvalued_text}
+
+UNDERVALUED (Low Price, High Rating — Strong competitors):
+{undervalued_text}
+
+Median Price: ₹{gaps['avg_price']:,.0f}
+Median Rating: {gaps['avg_rating']:.2f}
+
+═══════════════════════════════════════════
+YOUR TASK
+═══════════════════════════════════════════
+Generate a professional, actionable market intelligence report with the following sections.
+Be specific, use the real data provided. Format in clean Markdown.
+
+## 🏆 1. Who Is Winning This Market?
+(Identify dominant players and WHY based on price, rating, and revenue share)
+
+## 💰 2. Price Sensitivity Analysis
+(Is this a budget-driven or premium market? Where is the sweet spot?)
+
+## 🎯 3. Market Opportunity Gaps
+(What specific gaps exist? Which overvalued players can be disrupted?)
+
+## 🗺️ 4. Ideal Product Positioning
+(Exact price range, minimum rating to compete, and differentiation strategy)
+
+## 🚀 5. Launch Strategy Recommendation
+(3-5 concrete, actionable steps to enter and WIN this market)
+
+End with one bold, single-sentence "Market Verdict" summarizing the opportunity.
 """
 
-    try:
-        region = os.getenv("AWS_DEFAULT_REGION", "us-east-1")
-        client = boto3.client(
-            'bedrock-runtime',
-            region_name=region,
-            aws_access_key_id=os.getenv("AWS_ACCESS_KEY_ID"),
-            aws_secret_access_key=os.getenv("AWS_SECRET_ACCESS_KEY")
-        )
+    return call_gemini(prompt)
 
-        body = json.dumps({
-            "anthropic_version": "bedrock-2023-05-31",
-            "max_tokens": 1500,
-            "messages": [{"role": "user", "content": prompt}]
-        })
 
-        response = client.invoke_model(
-            body=body,
-            modelId='anthropic.claude-3-haiku-20240307-v1:0',
-            accept='application/json',
-            contentType='application/json'
-        )
-
-        response_body = json.loads(response.get('body').read())
-        return response_body['content'][0]['text']
-
-    except Exception as e:
-        return f"❌ Error: {str(e)}"
-
-def analyze_market_data(products):
-    """
-    Sends the scraped market data to AWS Bedrock for strategic analysis.
-    """
-    # Create a summary of the top 15 products to keep tokens manageable
-    summary = []
-    for i, p in enumerate(products[:15]):
-        summary.append(f"{i+1}. {p['title'][:50]}... | Price: ₹{p['price']} | Rating: {p['rating']} | Rev: ₹{p['Estimated Monthly Revenue (₹)']:,.0f}")
-    
-    products_text = "\n".join(summary)
-    
-    prompt = f"""
-    You are an expert Amazon Market Analyst. I am providing you with data for the top 15 products in a specific category.
-    
-    DATA:
-    {products_text}
-    
-    TASK:
-    Provide a professional, high-level market analysis. 
-    1. **Market Leaders**: Identify who is dominating and why (based on price/rating).
-    2. **Price Sensitivity**: Is the market leaning towards premium or budget?
-    3. **Opportunities**: Are there gaps? (e.g., highly rated products with low prices, or poorly rated leaders that can be disrupted).
-    4. **Strategic Recommendation**: If I were to launch a product here, what should be my strategy?
-    
-    Format the output in clean Markdown with professional headings. Use bullet points.
-    """
-    
-    return analyze_reviews_with_gemini([prompt])
-
+# Keep backward compatibility
+def analyze_reviews_with_gemini(reviews_list):
+    return call_gemini("\n".join(reviews_list))
