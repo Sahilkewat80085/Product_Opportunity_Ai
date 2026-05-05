@@ -95,71 +95,65 @@ def get_market_concentration(products):
 
 
 # ─────────────────────────────────────────────
-# INSIGHT 3: PRICE vs RATING GAP
+# INSIGHT 3: MARKET GAPS (PRICE vs REVENUE)
 # ─────────────────────────────────────────────
 def get_price_rating_gaps(products):
-    """Identify overvalued and undervalued products."""
+    """Identify Overpriced Strugglers and Volume Kings based on Price and Revenue."""
     df = pd.DataFrame(products)
-    df = df[df['rating'] > 0]
-    
-    avg_price = df['price'].median() if not df.empty else 0
-    avg_rating = df['rating'].median() if not df.empty else 0
-    
     if df.empty:
-        return {"overvalued": [], "undervalued": [], "avg_price": avg_price, "avg_rating": avg_rating}
+        return {"overvalued": [], "undervalued": [], "avg_price": 0, "avg_rating": 0}
     
-    # Use ±10% bands around the median so more products qualify
-    price_threshold_high = avg_price * 0.90   # >90% of median = "high price"
-    price_threshold_low  = avg_price * 1.10   # <110% of median = "low price"
-    rating_threshold_low = avg_rating - 0.1   # >0.1 below median = "low rating"
-    rating_threshold_high = avg_rating + 0.0  # at or above median = "high rating"
+    avg_price = df['price'].median()
+    avg_rev = df['Estimated Monthly Revenue (₹)'].median()
 
+    # Overvalued (Struggling Premium): High price, but below average revenue
     overvalued = df[
-        (df['price'] >= price_threshold_high) & (df['rating'] <= rating_threshold_low)
+        (df['price'] > avg_price) & (df['Estimated Monthly Revenue (₹)'] < avg_rev)
     ].sort_values('price', ascending=False).to_dict('records')
     
+    # Undervalued (Volume Kings): Low price, but above average revenue
     undervalued = df[
-        (df['price'] <= price_threshold_low) & (df['rating'] >= rating_threshold_high)
-    ].sort_values('rating', ascending=False).to_dict('records')
+        (df['price'] <= avg_price) & (df['Estimated Monthly Revenue (₹)'] > avg_rev)
+    ].sort_values('Estimated Monthly Revenue (₹)', ascending=False).to_dict('records')
     
-    # Fallback: if still empty, pick the extremes manually
+    # Fallback if empty
     if not overvalued:
         overvalued = df.sort_values(['price'], ascending=False).head(3).to_dict('records')
     if not undervalued:
-        undervalued = df.sort_values(['rating'], ascending=False).head(3).to_dict('records')
+        undervalued = df.sort_values(['Estimated Monthly Revenue (₹)'], ascending=False).head(3).to_dict('records')
     
     return {
         "overvalued": overvalued[:5],
         "undervalued": undervalued[:5],
         "avg_price": avg_price,
-        "avg_rating": avg_rating
+        "avg_rating": df['rating'].median()
     }
 
 
 # ─────────────────────────────────────────────
-# INSIGHT 4: DEMAND vs COMPETITION QUADRANT
+# INSIGHT 4: DEMAND vs PRICE QUADRANT
 # ─────────────────────────────────────────────
 def get_quadrant_data(products):
-    """Classify products into 4 quadrants based on rating and reviews."""
+    """Classify products into 4 quadrants based on Price and Revenue."""
     df = pd.DataFrame(products)
-    df = df[df['rating'] > 0]
     if df.empty:
         return df
 
-    median_reviews = df['reviews_count'].median()
-    median_rating = df['rating'].median()
+    median_price = df['price'].median()
+    median_rev = df['Estimated Monthly Revenue (₹)'].median()
 
     def assign_quadrant(row):
-        high_reviews = row['reviews_count'] >= median_reviews
-        high_rating = row['rating'] >= median_rating
-        if high_reviews and high_rating:
-            return "🟡 Competitive"
-        elif not high_reviews and high_rating:
-            return "🟢 Opportunity"
-        elif high_reviews and not high_rating:
-            return "🔴 Saturated"
+        high_price = row['price'] >= median_price
+        high_rev = row['Estimated Monthly Revenue (₹)'] >= median_rev
+        
+        if high_price and high_rev:
+            return "💎 Premium Winners"
+        elif not high_price and high_rev:
+            return "👑 Volume Kings"
+        elif high_price and not high_rev:
+            return "⚠️ Overpriced Strugglers"
         else:
-            return "🔴 Avoid"
+            return "📉 Bargain Bin"
 
     df['Quadrant'] = df.apply(assign_quadrant, axis=1)
     return df

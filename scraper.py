@@ -125,11 +125,23 @@ def parse_best_sellers(html):
             price_el = item.select_one('.p13n-sc-price, ._cDEzb_p13n-sc-price_3mJ9Z, .a-price span.a-offscreen')
             price = price_el.text.strip() if price_el else "0.00"
             
-            rating_el = item.select_one('.a-icon-alt')
-            rating = rating_el.text.strip() if rating_el else "N/A"
+            # Aggressive rating extraction using regex on raw HTML
+            raw_html = str(item)
+            rating_match = re.search(r'(\d[\.\,]\d)\s+out of 5 stars', raw_html, re.IGNORECASE)
+            if rating_match:
+                rating = rating_match.group(1).replace(',', '.')
+            else:
+                rating_el = item.select_one('.a-icon-alt, i[class*="a-icon-star"] span')
+                rating = rating_el.text.strip() if rating_el else "N/A"
             
-            reviews_el = item.select_one('.a-size-small, .a-icon-row .a-size-small')
+            # Aggressive reviews extraction
+            reviews_el = item.select_one('a.a-link-normal .a-size-small, .a-icon-row .a-size-small')
             reviews = reviews_el.text.strip() if reviews_el else "0"
+            if reviews == "0":
+                # Look for a number next to the rating
+                rev_match = re.search(r'out of 5 stars.*?</span>.*?<span[^>]*>([\d,]+)</span>', raw_html, re.IGNORECASE)
+                if rev_match:
+                    reviews = rev_match.group(1)
             
             # Clean up price (remove currency symbols like $, ₹, €, commas)
             # Find all numbers and dot
