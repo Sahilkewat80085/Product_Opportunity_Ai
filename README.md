@@ -77,6 +77,4 @@ The application will open in your default web browser at `http://localhost:8501`
 
 Contributions, issues, and feature requests are welcome! Feel free to check the [issues page](https://github.com/Sahilkewat80085/Product_Opportunity_Ai/issues).
 
-## 📝 License
 
-This project is licensed under the MIT License - see the LICENSE file for details.
